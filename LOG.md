@@ -59,3 +59,8 @@
 - Done: step 2 (incremental scan verified, 8 + 2 songs), step 3 (editable genre tree, adaptive playlists).
 - Problems/fixes: 50-song baseline took 413.6 s, MusicBrainz 70 errors in 108 requests.
 - Next: step 4, source modules, errors and retries.
+
+## 2026-12-30 - bef6bfe
+- Done: step 4 (source modules, retries, pauses, offline handling, error log).
+- Problems/fixes: MusicBrainz errors are now recorded by type.
+- Next: step 5, two-phase scan.
