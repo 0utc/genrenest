@@ -13,6 +13,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from genrenest.library import Cache, default_db_path, scan
+from genrenest.report import STATS
 from genrenest.scanner import JUNK_GENRES, Track
 
 API = "https://musicbrainz.org/ws/2/"
@@ -20,6 +21,17 @@ USER_AGENT = "GenreNest/0.1.0 ( https://github.com/0utc/genrenest )"
 DELAY = 1.5  # MusicBrainz allows about one request per second
 ITUNES_API = "https://itunes.apple.com/search?"
 ITUNES_DELAY = 3.1  # about 20 requests per minute
+
+
+def fetch(source: str, request) -> dict:
+    """Send one request and count it, and any failure, for the report."""
+    STATS[source, "requests"] += 1
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            return json.load(response)
+    except (OSError, ValueError):
+        STATS[source, "errors"] += 1
+        raise
 
 
 class MusicBrainz:
@@ -35,8 +47,7 @@ class MusicBrainz:
             time.sleep(max(0.0, self.last_request + DELAY - time.monotonic()))
             self.last_request = time.monotonic()
             try:
-                with urllib.request.urlopen(request, timeout=20) as response:
-                    return json.load(response)
+                return fetch("MusicBrainz", request)
             except urllib.error.HTTPError as exc:
                 if exc.code != 503 or attempt == 3:  # 503 = server busy
                     raise
@@ -104,8 +115,7 @@ class ITunes:
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         time.sleep(max(0.0, self.last_request + ITUNES_DELAY - time.monotonic()))
         self.last_request = time.monotonic()
-        with urllib.request.urlopen(request, timeout=20) as response:
-            return json.load(response)
+        return fetch("iTunes", request)
 
     def find_genres(self, track: Track) -> list[str]:
         for artist, title in guesses(track.artist, track.title):

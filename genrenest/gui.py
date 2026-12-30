@@ -2,6 +2,7 @@
 import json
 import queue
 import threading
+import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -9,6 +10,7 @@ from tkinter import filedialog, messagebox, ttk
 from genrenest.library import Cache, default_db_path, scan
 from genrenest.online import lookup_missing
 from genrenest.playlists import write_playlists
+from genrenest.report import STATS, backup, build_report
 
 
 class App:
@@ -75,6 +77,9 @@ class App:
             self.settings_file.write_text(
                 json.dumps({"music": str(music), "output": str(output)}),
                 encoding="utf-8")
+            started = time.monotonic()
+            STATS.clear()
+            backup(default_db_path())
             cache = Cache(default_db_path())  # SQLite: same thread that uses it
             tracks, counts = scan(
                 music, cache,
@@ -85,15 +90,10 @@ class App:
                 progress=lambda n, total, track, result: self.messages.put(
                     ("lookup", (n, total, track.title))))
             playlists = write_playlists(tracks, output)
-            lines = [
-                f"Files: {len(tracks)}   New or changed: {counts['new']}   "
-                f"Read errors: {counts['errors']}",
-                f"Online: {online['found']} found, {online['not_found']} not found, "
-                f"{online['failed']} failed (retried next scan)",
-                "",
-                *(f"{genre}: {number}" for genre, number in playlists.items()),
-            ]
-            self.messages.put(("done", "\n".join(lines)))
+            report = build_report(
+                tracks, cache, playlists, counts, online,
+                time.monotonic() - started, default_db_path().parent / "reports")
+            self.messages.put(("done", report))
         except Exception as exc:
             self.messages.put(("error", str(exc) or type(exc).__name__))
         finally:
