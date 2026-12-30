@@ -49,3 +49,8 @@
 - Done: tested incremental scan (8 songs + 2 new), released v0.1.0 (first MVP).
 - Problems/fixes: none in test.
 - Next: compare code with PLAN.md, then build step 1 (cache backup and scan report).
+
+## 2026-12-30 - a3f3f1c
+- Done: cache backup before each scan, scan report (step 1).
+- Problems/fixes: none.
+- Next: step 2, test incremental scan.
