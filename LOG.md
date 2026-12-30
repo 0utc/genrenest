@@ -84,3 +84,8 @@
 - Done: step 8 (review screen: move, drag, new playlist, undo, manual choices saved).
 - Problems/fixes: none.
 - Next: release v0.3.0, then step 9 (rebuild .exe, test in VLC, README).
+
+## 2026-12-30 - cccdd24 (release v0.3.0)
+- Done: README updated, released v0.3.0 (Unknown / Needs review screen).
+- Problems/fixes: none.
+- Next: finish step 9 testing on a larger real library, toward v1.0.0.
