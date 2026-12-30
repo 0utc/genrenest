@@ -10,7 +10,7 @@ from pathlib import Path
 from genrenest.library import default_db_path
 from genrenest.report import STATS
 
-USER_AGENT = "GenreNest/0.2.0 ( https://github.com/0utc/genrenest )"
+USER_AGENT = "GenreNest/0.3.0 ( https://github.com/0utc/genrenest )"
 RETRY_WAITS = (2, 8, 30)
 STOP = threading.Event()  # set by the Stop button
 
