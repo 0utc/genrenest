@@ -19,7 +19,7 @@ def group_by_genre(tracks, tree, minimum, keep=()) -> dict[str, list[Track]]:
     """Map genre key -> songs. Small genres roll up into their parent."""
     pools: dict[str, set] = {}
     for number, track in enumerate(tracks):
-        for genre in track.genres or ["Unknown"]:
+        for genre in tree.useful(track.genres) or ["Unknown"]:
             path = tree.path(tree.key(genre))
             pools.setdefault(path[0], set()).add(number)
             for parent in path[1:]:
@@ -36,7 +36,7 @@ def group_by_genre(tracks, tree, minimum, keep=()) -> dict[str, list[Track]]:
     groups: dict[str, list[Track]] = {}
     for track in tracks:
         chosen = []
-        for genre in track.genres or ["Unknown"]:
+        for genre in tree.useful(track.genres) or ["Unknown"]:
             key = next(k for k in tree.path(tree.key(genre)) if k in final)
             if key not in chosen:
                 chosen.append(key)

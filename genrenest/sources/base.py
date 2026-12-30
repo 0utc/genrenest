@@ -10,7 +10,7 @@ from pathlib import Path
 from genrenest.library import default_db_path
 from genrenest.report import STATS
 
-USER_AGENT = "GenreNest/0.1.0 ( https://github.com/0utc/genrenest )"
+USER_AGENT = "GenreNest/0.2.0 ( https://github.com/0utc/genrenest )"
 RETRY_WAITS = (2, 8, 30)
 STOP = threading.Event()  # set by the Stop button
 
@@ -51,11 +51,15 @@ class Source:
     name = ""
     delay = 1.0  # seconds between requests
     pause_codes = (429,)
+    timeout = 20
+    retry_waits = None  # None: use RETRY_WAITS
+    give_up_after = 0  # failures in a row before the source is dropped
 
     def __init__(self):
         self.last_request = 0.0
         self.paused_until = 0.0
         self.failures = 0  # requests in a row that used up all retries
+        self.off = False
 
     def check(self, url: str, reply: dict) -> None:
         """For sources that report errors inside a successful reply."""
@@ -64,16 +68,17 @@ class Source:
         self.paused_until = time.monotonic() + seconds
 
     def fetch(self, url: str) -> dict:
-        if time.monotonic() < self.paused_until:
+        if self.off or time.monotonic() < self.paused_until:
             raise SourceError("paused")
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Language": "en"})
-        for pause in (*RETRY_WAITS, None):  # None marks the last attempt
+        waits = RETRY_WAITS if self.retry_waits is None else self.retry_waits
+        for pause in (*waits, None):  # None marks the last attempt
             wait(max(0.0, self.last_request + self.delay - time.monotonic()))
             self.last_request = time.monotonic()
             STATS[self.name, "requests"] += 1
             retry_after = 0
             try:
-                with urllib.request.urlopen(request, timeout=20) as response:
+                with urllib.request.urlopen(request, timeout=self.timeout) as response:
                     reply = json.load(response)
                 self.check(url, reply)
                 self.failures = 0
@@ -97,7 +102,9 @@ class Source:
             if pause is not None:
                 wait(max(pause, min(retry_after, 120)))
         self.failures += 1
-        if self.failures >= 3:
+        if self.give_up_after and self.failures >= self.give_up_after:
+            self.off = True  # for the rest of this scan
+        elif self.failures >= 3:
             self.pause(60)
             self.failures = 0
         raise SourceError("temporary", detail)

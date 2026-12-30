@@ -2,7 +2,7 @@
 import urllib.parse
 from dataclasses import replace
 
-from genrenest.matching import best_match, escape, guesses, normalise, similar
+from genrenest.matching import best_match, escape, guesses
 from genrenest.scanner import Track
 from genrenest.sources.base import Source
 
@@ -17,6 +17,9 @@ def top_genres(entity: dict) -> list[str]:
 class MusicBrainz(Source):
     name = "MusicBrainz"
     delay = 1.5
+    timeout = 8
+    retry_waits = ()  # often busy: never wait for it
+    give_up_after = 3
 
     def __init__(self):
         super().__init__()
@@ -25,18 +28,6 @@ class MusicBrainz(Source):
     def get(self, endpoint: str, **params) -> dict:
         params["fmt"] = "json"
         return self.fetch(API + endpoint + "?" + urllib.parse.urlencode(params))
-
-    def genres_of_artist(self, name: str) -> list[str]:
-        key = normalise(name)
-        if key not in self.artist_genres:
-            found = self.get("artist", query=f'artist:"{escape(name)}"', limit=5)
-            genres = []
-            for artist in found.get("artists", []):
-                if similar(name, artist.get("name", "")):
-                    genres = top_genres(self.get(f"artist/{artist['id']}", inc="genres"))
-                    break
-            self.artist_genres[key] = genres
-        return self.artist_genres[key]
 
     def find(self, track: Track) -> list[str]:
         """Return up to 3 genres, or [] if there is no confident match."""

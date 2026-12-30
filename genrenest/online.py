@@ -9,7 +9,6 @@ from pathlib import Path
 
 from genrenest.genres import Tree
 from genrenest.library import Cache, default_db_path, scan
-from genrenest.matching import guesses
 from genrenest.scanner import Track
 from genrenest.sources import base
 from genrenest.sources.deezer import Deezer
@@ -18,15 +17,16 @@ from genrenest.sources.musicbrainz import MusicBrainz
 
 RECHECK_AFTER = 30 * 24 * 3600  # ask again about "not found" after 30 days
 OFFLINE_LIMIT = 300  # seconds to wait for the connection before giving up
+EXTRA_TIME = 60  # most seconds a scan waits for MusicBrainz alone
 
 
 class Lookup:
-    """Deezer first (fast), then MusicBrainz, then iTunes."""
+    """Deezer first (fast), then iTunes. MusicBrainz last: often busy."""
 
     def __init__(self, cache: Cache):
         self.cache = cache
         self.musicbrainz = MusicBrainz()
-        self.sources = [Deezer(), self.musicbrainz, ITunes()]
+        self.sources = [Deezer(), ITunes(), self.musicbrainz]
 
     def missed(self, track: Track, name: str) -> bool:
         row = self.cache.db.execute(
@@ -47,13 +47,10 @@ class Lookup:
 def work(source, jobs: queue.Queue, replies: queue.Queue) -> None:
     """Thread for one source: network only, one request at a time."""
     while (job := jobs.get()) is not None:
-        track, style = job[0], job[1]
+        track = job[0]
         try:
             base.wait(max(0.0, source.paused_until - time.monotonic()))
-            if style:  # add the composer's style to 'Soundtrack'
-                found = source.genres_of_artist(guesses(track.artist, track.title)[-1][0])
-            else:
-                found = source.find(track)
+            found = source.find(track)
             replies.put((source, job, found, None))
         except base.SourceError as exc:
             replies.put((source, job, [], exc.kind))
@@ -127,12 +124,16 @@ def lookup_missing(tracks: list[Track], cache: Cache, client=None,
         if progress:
             progress(len(results), total, track, ", ".join(genres) or result)
 
+    fast = [s for s in client.sources if s is not client.musicbrainz]
+    waiting_for = {t.path for t in todo}  # not yet through the fast sources
+
     def route(track, start, tries, failed):
-        """Send to the next source. A job is (track, style genres, tries, failed)."""
+        """Send to the next source. A job is (track, tries, failed)."""
         index = client.next_source(track, start)
         if index is not None:
-            jobs[index].put((track, None, tries, failed))
+            jobs[index].put((track, tries, failed))
         elif failed and tries == 0 and client.next_source(track, 0) is not None:
+            waiting_for.add(track.path)
             route(track, 0, 1, False)  # one more round, at the back of the queue
         else:
             finish(track, [], "failed" if failed else "not_found")
@@ -142,27 +143,28 @@ def lookup_missing(tracks: list[Track], cache: Cache, client=None,
     for track in todo:
         route(track, 0, 0, False)
 
+    deadline = None
     while len(results) < total and not base.STOP.is_set():
+        if not waiting_for - results.keys():
+            deadline = deadline or time.monotonic() + EXTRA_TIME
+            if time.monotonic() > deadline:
+                break
         try:
             source, job, genres, error = replies.get(timeout=0.5)
         except queue.Empty:
             continue
-        track, style, tries, failed = job
+        track, tries, failed = job
         index = client.sources.index(source)
         if error == "stopped":
             continue
-        if style:
-            extra = [g for g in genres if g.lower() != "soundtrack"][:2]
-            finish(track, style + extra, "partial" if error else "found")
+        if source is client.musicbrainz:
+            waiting_for.discard(track.path)
         elif error == "offline":
             if wait_for_connection(status):
                 jobs[index].put(job)
             else:
                 status("No connection. The rest will be tried next time.")
                 base.STOP.set()
-        elif genres == ["Soundtrack"]:
-            jobs[client.sources.index(client.musicbrainz)].put(
-                (track, genres, tries, failed))
         elif genres:
             finish(track, genres, "found")
         else:
@@ -171,14 +173,25 @@ def lookup_missing(tracks: list[Track], cache: Cache, client=None,
                     "INSERT OR REPLACE INTO misses VALUES (?, ?, ?)",
                     (str(track.path), source.name, time.time()))
                 cache.save()
-            route(track, index + 1, tries, failed or bool(error))
+            if source is fast[-1]:
+                waiting_for.discard(track.path)
+            # MusicBrainz being busy does not make a song 'pending'
+            failed = failed or (bool(error) and source is not client.musicbrainz)
+            route(track, index + 1, tries, failed)
+
+    # out of time: Deezer and iTunes had no match; MusicBrainz is asked next scan
+    if not base.STOP.is_set():
+        for track in todo:
+            if track.path not in results:
+                answered_no = all(client.missed(track, s.name) for s in fast)
+                finish(track, [], "not_found" if answered_no else "failed")
 
     for waiting in jobs:  # drop unsent work, then let the threads end
         while not waiting.empty():
             waiting.get()
         waiting.put(None)
     for thread in threads:
-        thread.join(timeout=25)
+        thread.join(timeout=1)
 
     values = list(results.values())
     return {"found": values.count("found") + values.count("partial"),
