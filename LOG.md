@@ -19,3 +19,8 @@
 - Done: genre lookup (iTunes first, MusicBrainz for gaps and detail), YouTube category tags ignored.
 - Problems/fixes: MusicBrainz 503 errors, added iTunes. Some genres are broad or wrong.
 - Next: generate .m3u8 playlists; later, manual genre correction.
+
+## 2026-12-30 - 17e409a
+- Done: VLC-compatible .m3u8 playlists per genre, including Unknown (genrenest/playlists.py).
+- Problems/fixes: none.
+- Next: Tkinter GUI (folder selection, Scan button, progress, summary).
