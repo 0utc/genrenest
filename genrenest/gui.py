@@ -8,7 +8,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from genrenest.library import Cache, default_db_path, scan
-from genrenest.online import lookup_missing
+from genrenest.online import answered, lookup_missing
 from genrenest.playlists import LEVELS, write_playlists
 from genrenest.report import STATS, backup, build_report
 
@@ -93,8 +93,9 @@ class App:
             online = lookup_missing(
                 tracks, cache,
                 progress=lambda n, total, track, result: self.messages.put(
-                    ("lookup", (n, total, track.title))))
-            playlists = write_playlists(tracks, output, level)
+                    ("lookup", (n, total, track.title))),
+                status=lambda text: self.messages.put(("status", text)))
+            playlists = write_playlists(answered(tracks, cache), output, level)
             report = build_report(
                 tracks, cache, playlists, counts, online,
                 time.monotonic() - started, default_db_path().parent / "reports")
@@ -110,6 +111,8 @@ class App:
             kind, data = self.messages.get()
             if kind == "reading":
                 self.status.set(f"Reading files... {data}")
+            elif kind == "status":
+                self.status.set(data)
             elif kind == "searching":
                 self.status.set("Searching online (a busy server can cause pauses)...")
             elif kind == "lookup":

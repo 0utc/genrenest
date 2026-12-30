@@ -29,6 +29,11 @@ class Cache:
                 looked_up INTEGER DEFAULT 0
             )"""
         )
+        # when a source last answered "no match" for a song
+        self.db.execute(
+            "CREATE TABLE IF NOT EXISTS misses "
+            "(path TEXT, source TEXT, at REAL, PRIMARY KEY (path, source))"
+        )
 
     def get(self, path: Path, size: int, mtime: int) -> Track | None:
         """Return the cached track only if the file has not changed."""
@@ -43,6 +48,8 @@ class Cache:
         return Track(path, title, artist, album, json.loads(genres), duration)
 
     def put(self, track: Track, size: int, mtime: int) -> None:
+        # a new or changed file may match now
+        self.db.execute("DELETE FROM misses WHERE path = ?", (str(track.path),))
         self.db.execute(
             "INSERT OR REPLACE INTO tracks "
             "(path, size, mtime, title, artist, album, genres, duration) "

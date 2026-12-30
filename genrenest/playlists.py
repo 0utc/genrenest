@@ -7,7 +7,7 @@ from pathlib import Path
 
 from genrenest.genres import Tree
 from genrenest.library import Cache, default_db_path, scan
-from genrenest.online import lookup_missing, show
+from genrenest.online import answered, lookup_missing, show
 from genrenest.scanner import Track
 
 MANIFEST = ".genrenest.json"  # remembers which playlists this app created
@@ -115,8 +115,8 @@ def main() -> None:
     tracks, counts = scan(Path(sys.argv[1]), cache)
     print(f"Files: {len(tracks)}  New or changed: {counts['new']}")
     lookup_missing(tracks, cache, progress=show)
+    summary = write_playlists(answered(tracks, cache), Path(sys.argv[2]))
     cache.close()
-    summary = write_playlists(tracks, Path(sys.argv[2]))
     for genre, number in summary.items():
         print(f"  {genre}: {number}")
     print(f"{len(summary)} playlists written to {Path(sys.argv[2]).resolve()}")

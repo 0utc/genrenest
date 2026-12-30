@@ -24,6 +24,17 @@ def backup(db_path: Path, keep: int = 5) -> None:
         old.unlink()
 
 
+def source_lines() -> list[str]:
+    lines = []
+    for name in ("iTunes", "MusicBrainz"):
+        errors = {kind: n for (source, kind), n in STATS.items()
+                  if source == name and kind != "requests"}
+        detail = ", ".join(f"{kind}: {n}" for kind, n in errors.items())
+        lines.append(f"  {name}: {STATS[name, 'requests']} requests, "
+                     f"{sum(errors.values())} errors" + (f" ({detail})" if detail else ""))
+    return lines
+
+
 def build_report(tracks, cache, playlists, counts, online, seconds, folder: Path) -> str:
     """Return the report text and save a copy in folder."""
     pending = 0
@@ -42,9 +53,8 @@ def build_report(tracks, cache, playlists, counts, online, seconds, folder: Path
         f"Unknown: {playlists.get('Unknown', 0)}   Pending: {pending}",
         f"Time: {seconds:.1f} s",
         "",
-        "Requests / errors per source",
-        *(f"  {name}: {STATS[name, 'requests']} / {STATS[name, 'errors']}"
-          for name in ("iTunes", "MusicBrainz")),
+        "Requests per source",
+        *source_lines(),
         "",
         "Songs per playlist",
         *(f"  {genre}: {number}" for genre, number in playlists.items()),
