@@ -44,3 +44,8 @@
 - Done: README; MVP features in place.
 - Problems/fixes: incremental scan with newly added songs not tested (skipped).
 - Next: manual genre correction, then custom genre grouping.
+
+## 2026-12-30 - dfeea7a (release v0.1.0)
+- Done: tested incremental scan (8 songs + 2 new), released v0.1.0 (first MVP).
+- Problems/fixes: none in test.
+- Next: compare code with PLAN.md, then build step 1 (cache backup and scan report).
