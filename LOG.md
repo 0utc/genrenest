@@ -34,3 +34,8 @@
 - Done: Tkinter GUI with folder selection, progress and summary.
 - Problems/fixes: none.
 - Next: package as a portable .exe with PyInstaller.
+
+## 2026-12-30 - 394fef1
+- Done: one-file GenreNest.exe built with PyInstaller (main.py entry point).
+- Problems/fixes: none.
+- Next: MVP check (incremental scan with new songs, playlists in VLC), then README.
