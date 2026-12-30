@@ -54,3 +54,8 @@
 - Done: cache backup before each scan, scan report (step 1).
 - Problems/fixes: none.
 - Next: step 2, test incremental scan.
+
+## 2026-12-30 - afb6d4c
+- Done: step 2 (incremental scan verified, 8 + 2 songs), step 3 (editable genre tree, adaptive playlists).
+- Problems/fixes: 50-song baseline took 413.6 s, MusicBrainz 70 errors in 108 requests.
+- Next: step 4, source modules, errors and retries.
