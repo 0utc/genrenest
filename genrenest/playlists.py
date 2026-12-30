@@ -17,6 +17,8 @@ LEVELS = {"Fewer": 40, "Balanced": 15, "More detailed": 5}
 
 def group_by_genre(tracks, tree, minimum, keep=()) -> dict[str, list[Track]]:
     """Map genre key -> songs. Small genres roll up into their parent."""
+    # a genre the user chose always gets its own playlist
+    keep = set(keep) | {tree.key(g) for t in tracks if t.manual for g in t.genres}
     pools: dict[str, set] = {}
     for number, track in enumerate(tracks):
         for genre in tree.useful(track.genres) or ["Unknown"]:

@@ -11,6 +11,7 @@ from genrenest.library import Cache, default_db_path, scan
 from genrenest.online import answered, lookup_missing
 from genrenest.sources import base
 from genrenest.playlists import LEVELS, write_playlists
+from genrenest.review import ReviewWindow
 from genrenest.report import STATS, backup, build_report
 
 
@@ -52,6 +53,8 @@ class App:
         self.stop_button = ttk.Button(frame, text="Stop", command=self.stop,
                                       state="disabled")
         self.stop_button.grid(row=2, column=1, sticky="e", padx=8)
+        self.review_button = ttk.Button(frame, text="Review...", command=self.review)
+        self.review_button.grid(row=2, column=1)
         self.bar = ttk.Progressbar(frame)
         self.bar.grid(row=3, column=0, columnspan=3, sticky="ew")
         ttk.Label(frame, textvariable=self.status).grid(
@@ -70,6 +73,7 @@ class App:
             messagebox.showwarning("GenreNest", "Choose a music folder and a playlist folder.")
             return
         self.button.config(state="disabled")
+        self.review_button.config(state="disabled")
         self.stop_button.config(state="normal")
         base.STOP.clear()
         self.show_summary("")
@@ -79,6 +83,16 @@ class App:
         threading.Thread(target=self.work, args=(Path(music), Path(output), self.level.get()),
                          daemon=True).start()
         self.root.after(100, self.poll)
+
+    def review(self) -> None:
+        music, output = self.music.get().strip(), self.output.get().strip()
+        if not music or not Path(music).is_dir() or not output:
+            messagebox.showwarning("GenreNest", "Choose a music folder and a playlist folder.")
+            return
+        try:
+            ReviewWindow(self.root, Path(music), Path(output), self.level.get())
+        except Exception as exc:
+            messagebox.showerror("GenreNest", str(exc) or type(exc).__name__)
 
     def stop(self) -> None:
         base.STOP.set()
@@ -149,6 +163,7 @@ class App:
                 self.bar.config(mode="determinate", maximum=1,
                                 value=1 if kind == "done" else 0)
                 self.button.config(state="normal")
+                self.review_button.config(state="normal")
                 self.stop_button.config(state="disabled")
                 if kind == "done":
                     self.status.set("Stopped. Click Scan to resume."

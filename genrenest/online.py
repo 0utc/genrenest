@@ -78,7 +78,7 @@ def answered(tracks: list[Track], cache: Cache) -> list[Track]:
     ready = []
     for track in tracks:
         guess = None
-        if not track.genres:
+        if not track.genres and not track.manual:
             usual = votes.get(track.artist.casefold())
             if usual and usual.most_common(1)[0][1] >= 2:  # two songs or more
                 guess = usual.most_common(1)[0][0]
@@ -111,6 +111,8 @@ def lookup_missing(tracks: list[Track], cache: Cache, client=None,
     todo, tagged = [], set()  # tagged: songs whose own genre tag gets checked
     for track in tracks:
         state = state_of(track, cache)
+        if track.manual:
+            continue
         if state == 0 and track.genres:
             if not client.missed(track, first.name):
                 todo.append(track)

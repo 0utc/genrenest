@@ -38,6 +38,7 @@ class Track:
     genres: list[str] = field(default_factory=list)
     duration: float = 0.0  # seconds
     error: str = ""
+    manual: bool = False  # genre chosen by the user
 
 
 def find_audio_files(root: Path):

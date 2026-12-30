@@ -43,18 +43,25 @@ class Cache:
     def get(self, path: Path, size: int, mtime: int) -> Track | None:
         """Return the cached track only if the file has not changed."""
         row = self.db.execute(
-            "SELECT title, artist, album, genres, duration FROM tracks "
+            "SELECT title, artist, album, genres, duration, source FROM tracks "
             "WHERE path = ? AND size = ? AND mtime = ?",
             (str(path), size, mtime),
         ).fetchone()
         if row is None:
             return None
-        title, artist, album, genres, duration = row
-        return Track(path, title, artist, album, json.loads(genres), duration)
+        title, artist, album, genres, duration, source = row
+        return Track(path, title, artist, album, json.loads(genres), duration,
+                     manual=source == "manual")
 
     def put(self, track: Track, size: int, mtime: int) -> None:
         # a new or changed file may match now
         self.db.execute("DELETE FROM misses WHERE path = ?", (str(track.path),))
+        # the user's own choice survives even if the file changes
+        chosen = self.db.execute(
+            "SELECT genres FROM tracks WHERE path = ? AND source = 'manual'",
+            (str(track.path),)).fetchone()
+        if chosen:
+            track.genres, track.manual = json.loads(chosen[0]), True
         self.db.execute(
             "INSERT OR REPLACE INTO tracks "
             "(path, size, mtime, title, artist, album, genres, duration) "
@@ -62,6 +69,10 @@ class Cache:
             (str(track.path), size, mtime, track.title, track.artist,
              track.album, json.dumps(track.genres), track.duration),
         )
+        if chosen:
+            self.db.execute(
+                "UPDATE tracks SET source = 'manual', confidence = 1, looked_up = 1 "
+                "WHERE path = ?", (str(track.path),))
 
     def save(self) -> None:
         self.db.commit()
