@@ -20,6 +20,14 @@ TAG_KEYS = {
     "genre": ("genre", "TCON", "WM/Genre"),
 }
 
+# Not real genres: placeholders and YouTube video categories.
+JUNK_GENRES = {
+    "unknown", "other", "genre", "music", "people & blogs", "entertainment",
+    "gaming", "film & animation", "education", "howto & style",
+    "science & technology", "news & politics", "travel & events",
+    "autos & vehicles", "pets & animals", "sports", "nonprofits & activism",
+}
+
 
 @dataclass
 class Track:
@@ -68,7 +76,7 @@ def split_genres(values: list[str]) -> list[str]:
     for value in values:
         for part in re.split(r"[;/|,\x00]", value):
             part = part.strip()
-            if part and part.lower() not in ("unknown", "other", "genre"):
+            if part and part.lower() not in JUNK_GENRES:
                 genres.setdefault(part.lower(), part)
     return list(genres.values())
 
