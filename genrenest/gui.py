@@ -1,0 +1,143 @@
+"""Simple window: pick folders, scan, see progress and a summary."""
+import json
+import queue
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+from genrenest.library import Cache, default_db_path, scan
+from genrenest.online import lookup_missing
+from genrenest.playlists import write_playlists
+
+
+class App:
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.messages = queue.Queue()  # worker thread -> window
+        self.settings_file = default_db_path().parent / "settings.json"
+        try:
+            saved = json.loads(self.settings_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            saved = {}
+        self.music = tk.StringVar(value=saved.get("music", ""))
+        self.output = tk.StringVar(
+            value=saved.get("output", str(default_db_path().parent / "playlists")))
+        self.status = tk.StringVar(value="Ready.")
+
+        root.title("GenreNest")
+        root.minsize(560, 380)
+        frame = ttk.Frame(root, padding=12)
+        frame.pack(fill="both", expand=True)
+        frame.columnconfigure(1, weight=1)
+        frame.rowconfigure(5, weight=1)
+        for row, (label, variable) in enumerate(
+                [("Music folder", self.music), ("Playlist folder", self.output)]):
+            ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=4)
+            ttk.Entry(frame, textvariable=variable).grid(
+                row=row, column=1, sticky="ew", padx=8)
+            ttk.Button(frame, text="Browse...",
+                       command=lambda v=variable: self.browse(v)).grid(row=row, column=2)
+
+        self.button = ttk.Button(frame, text="Scan", command=self.start)
+        self.button.grid(row=2, column=0, columnspan=3, pady=8)
+        self.bar = ttk.Progressbar(frame)
+        self.bar.grid(row=3, column=0, columnspan=3, sticky="ew")
+        ttk.Label(frame, textvariable=self.status).grid(
+            row=4, column=0, columnspan=3, sticky="w", pady=4)
+        self.summary = tk.Text(frame, height=10, state="disabled")
+        self.summary.grid(row=5, column=0, columnspan=3, sticky="nsew")
+
+    def browse(self, variable: tk.StringVar) -> None:
+        folder = filedialog.askdirectory(initialdir=variable.get() or None)
+        if folder:
+            variable.set(str(Path(folder)))
+
+    def start(self) -> None:
+        music, output = self.music.get().strip(), self.output.get().strip()
+        if not music or not Path(music).is_dir() or not output:
+            messagebox.showwarning("GenreNest", "Choose a music folder and a playlist folder.")
+            return
+        self.button.config(state="disabled")
+        self.show_summary("")
+        self.status.set("Reading files...")
+        self.bar.config(mode="indeterminate")
+        self.bar.start()
+        threading.Thread(target=self.work, args=(Path(music), Path(output)),
+                         daemon=True).start()
+        self.root.after(100, self.poll)
+
+    def work(self, music: Path, output: Path) -> None:
+        """Runs in the background. Never touches the window directly."""
+        cache = None
+        try:
+            self.settings_file.parent.mkdir(parents=True, exist_ok=True)
+            self.settings_file.write_text(
+                json.dumps({"music": str(music), "output": str(output)}),
+                encoding="utf-8")
+            cache = Cache(default_db_path())  # SQLite: same thread that uses it
+            tracks, counts = scan(
+                music, cache,
+                progress=lambda n, t: self.messages.put(("reading", n)))
+            self.messages.put(("searching", None))
+            online = lookup_missing(
+                tracks, cache,
+                progress=lambda n, total, track, result: self.messages.put(
+                    ("lookup", (n, total, track.title))))
+            playlists = write_playlists(tracks, output)
+            lines = [
+                f"Files: {len(tracks)}   New or changed: {counts['new']}   "
+                f"Read errors: {counts['errors']}",
+                f"Online: {online['found']} found, {online['not_found']} not found, "
+                f"{online['failed']} failed (retried next scan)",
+                "",
+                *(f"{genre}: {number}" for genre, number in playlists.items()),
+            ]
+            self.messages.put(("done", "\n".join(lines)))
+        except Exception as exc:
+            self.messages.put(("error", str(exc) or type(exc).__name__))
+        finally:
+            if cache:
+                cache.close()
+
+    def poll(self) -> None:
+        while not self.messages.empty():
+            kind, data = self.messages.get()
+            if kind == "reading":
+                self.status.set(f"Reading files... {data}")
+            elif kind == "searching":
+                self.status.set("Searching online (a busy server can cause pauses)...")
+            elif kind == "lookup":
+                number, total, title = data
+                self.bar.stop()
+                self.bar.config(mode="determinate", maximum=total, value=number)
+                self.status.set(f"Looked up {number}/{total}: {title}")
+            else:
+                self.bar.stop()
+                self.bar.config(mode="determinate", maximum=1,
+                                value=1 if kind == "done" else 0)
+                self.button.config(state="normal")
+                if kind == "done":
+                    self.status.set("Finished.")
+                    self.show_summary(data)
+                else:
+                    self.status.set("Scan failed.")
+                    messagebox.showerror("GenreNest", data)
+                return
+        self.root.after(100, self.poll)
+
+    def show_summary(self, text: str) -> None:
+        self.summary.config(state="normal")
+        self.summary.delete("1.0", "end")
+        self.summary.insert("end", text)
+        self.summary.config(state="disabled")
+
+
+def main() -> None:
+    root = tk.Tk()
+    App(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()
