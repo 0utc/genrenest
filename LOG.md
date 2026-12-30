@@ -29,3 +29,8 @@
 - Done: patient retries, 60s pause after repeated failures, incomplete Soundtrack results rechecked.
 - Problems/fixes: MusicBrainz was disabled for the whole run after 3 errors, leaving 14 songs Unknown.
 - Next: Tkinter GUI (folder selection, Scan button, progress, summary).
+
+## 2026-12-30 - f9d1e9e
+- Done: Tkinter GUI with folder selection, progress and summary.
+- Problems/fixes: none.
+- Next: package as a portable .exe with PyInstaller.
