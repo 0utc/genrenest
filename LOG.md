@@ -24,3 +24,8 @@
 - Done: VLC-compatible .m3u8 playlists per genre, including Unknown (genrenest/playlists.py).
 - Problems/fixes: none.
 - Next: Tkinter GUI (folder selection, Scan button, progress, summary).
+
+## 2026-12-30 - fe266ba
+- Done: patient retries, 60s pause after repeated failures, incomplete Soundtrack results rechecked.
+- Problems/fixes: MusicBrainz was disabled for the whole run after 3 errors, leaving 14 songs Unknown.
+- Next: Tkinter GUI (folder selection, Scan button, progress, summary).
