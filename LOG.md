@@ -74,3 +74,8 @@
 - Done: step 6 (Deezer, parallel queues), released v0.2.0. 50 songs: 193.6 s (baseline 413.6 s).
 - Problems/fixes: MusicBrainz blocked scans (20 min run). Order is now Deezer, iTunes, MusicBrainz (differs from PLAN.md); MusicBrainz gets no retries; Soundtrack composer lookup removed.
 - Next: step 7, confidence scoring.
+
+## 2026-12-30 - 48596d3
+- Done: step 7 (confidence score and source in cache, tags checked with Deezer, artist and folder fallbacks).
+- Problems/fixes: none.
+- Next: step 8, Unknown / Needs review screen (v0.3.0).
