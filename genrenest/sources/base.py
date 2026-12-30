@@ -57,13 +57,16 @@ class Source:
         self.paused_until = 0.0
         self.failures = 0  # requests in a row that used up all retries
 
+    def check(self, url: str, reply: dict) -> None:
+        """For sources that report errors inside a successful reply."""
+
     def pause(self, seconds: float) -> None:
         self.paused_until = time.monotonic() + seconds
 
     def fetch(self, url: str) -> dict:
         if time.monotonic() < self.paused_until:
             raise SourceError("paused")
-        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Language": "en"})
         for pause in (*RETRY_WAITS, None):  # None marks the last attempt
             wait(max(0.0, self.last_request + self.delay - time.monotonic()))
             self.last_request = time.monotonic()
@@ -72,6 +75,7 @@ class Source:
             try:
                 with urllib.request.urlopen(request, timeout=20) as response:
                     reply = json.load(response)
+                self.check(url, reply)
                 self.failures = 0
                 return reply
             except urllib.error.HTTPError as exc:

@@ -26,7 +26,7 @@ def backup(db_path: Path, keep: int = 5) -> None:
 
 def source_lines() -> list[str]:
     lines = []
-    for name in ("iTunes", "MusicBrainz"):
+    for name in ("Deezer", "MusicBrainz", "iTunes"):
         errors = {kind: n for (source, kind), n in STATS.items()
                   if source == name and kind != "requests"}
         detail = ", ".join(f"{kind}: {n}" for kind, n in errors.items())

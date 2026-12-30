@@ -103,9 +103,14 @@ class App:
             # phase 1: playlists from cache, tags and folder names, at once
             write_playlists(answered(tracks, cache), output, level)
 
+            written = 0.0
+
             def checked(number, total, track, result):
-                if number % 10 == 0:  # keep playlists up to date while checking
+                nonlocal written
+                # keep playlists up to date, at most every 5 seconds
+                if number and time.monotonic() - written > 5:
                     write_playlists(answered(tracks, cache), output, level)
+                    written = time.monotonic()
                 self.messages.put(("lookup", (number, total, len(tracks))))
 
             self.messages.put(("searching", None))

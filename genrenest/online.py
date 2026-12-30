@@ -1,6 +1,8 @@
 """Fill in missing genres, asking each source in turn."""
 import json
+import queue
 import sys
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -10,6 +12,7 @@ from genrenest.library import Cache, default_db_path, scan
 from genrenest.matching import guesses
 from genrenest.scanner import Track
 from genrenest.sources import base
+from genrenest.sources.deezer import Deezer
 from genrenest.sources.itunes import ITunes
 from genrenest.sources.musicbrainz import MusicBrainz
 
@@ -18,13 +21,12 @@ OFFLINE_LIMIT = 300  # seconds to wait for the connection before giving up
 
 
 class Lookup:
-    """iTunes first (one request). MusicBrainz fills gaps and adds detail."""
+    """Deezer first (fast), then MusicBrainz, then iTunes."""
 
     def __init__(self, cache: Cache):
         self.cache = cache
-        self.itunes = ITunes()
         self.musicbrainz = MusicBrainz()
-        self.sources = [self.itunes, self.musicbrainz]
+        self.sources = [Deezer(), self.musicbrainz, ITunes()]
 
     def missed(self, track: Track, name: str) -> bool:
         row = self.cache.db.execute(
@@ -35,37 +37,29 @@ class Lookup:
     def due(self, track: Track) -> bool:
         return not all(self.missed(track, s.name) for s in self.sources)
 
-    def find(self, track: Track) -> tuple[list[str], str]:
-        """Return (genres, 'found' | 'partial' | 'not_found' | 'failed' | 'offline')."""
-        genres, failed = [], False
-        for source in self.sources:
-            if self.missed(track, source.name):
-                continue
-            try:
-                genres = source.find(track)
-            except base.SourceError as exc:
-                if exc.kind in ("offline", "stopped"):
-                    return [], exc.kind
-                failed = True
-                continue
-            if genres:
-                break
-            self.cache.db.execute(
-                "INSERT OR REPLACE INTO misses VALUES (?, ?, ?)",
-                (str(track.path), source.name, time.time()))
-        if not genres:
-            return [], "failed" if failed else "not_found"
-        if genres == ["Soundtrack"]:  # too broad: add the composer's style
-            try:
-                name = guesses(track.artist, track.title)[-1][0]
-                extra = self.musicbrainz.genres_of_artist(name)
-                genres += [g for g in extra if g.lower() != "soundtrack"][:2]
-            except base.SourceError:
-                return genres, "partial"
-        return genres, "found"
+    def next_source(self, track: Track, start: int):
+        for index in range(start, len(self.sources)):
+            if not self.missed(track, self.sources[index].name):
+                return index
+        return None
 
-    def pause_left(self) -> float:
-        return max(0.0, *(s.paused_until - time.monotonic() for s in self.sources))
+
+def work(source, jobs: queue.Queue, replies: queue.Queue) -> None:
+    """Thread for one source: network only, one request at a time."""
+    while (job := jobs.get()) is not None:
+        track, style = job[0], job[1]
+        try:
+            base.wait(max(0.0, source.paused_until - time.monotonic()))
+            if style:  # add the composer's style to 'Soundtrack'
+                found = source.genres_of_artist(guesses(track.artist, track.title)[-1][0])
+            else:
+                found = source.find(track)
+            replies.put((source, job, found, None))
+        except base.SourceError as exc:
+            replies.put((source, job, [], exc.kind))
+        except Exception as exc:  # an odd reply must not end the thread
+            base.log_error(source.name, f"{type(exc).__name__}: {exc}")
+            replies.put((source, job, [], "bad"))
 
 
 def state_of(track: Track, cache: Cache):
@@ -101,51 +95,90 @@ def wait_for_connection(status) -> bool:
 
 def lookup_missing(tracks: list[Track], cache: Cache, client=None,
                    limit=None, progress=None, status=None) -> dict:
-    """Check songs online, those without a genre first. Failed ones are retried."""
+    """Check songs online with all sources working side by side."""
     client = client or Lookup(cache)
     status = status or print
-    queue = []
+    todo = []
     for track in tracks:
         state = state_of(track, cache)
         if state == 2 or (state is not None and not track.genres and client.due(track)):
-            queue.append(track)
-    # no genre first; same artist together, so artist answers are reused
-    queue.sort(key=lambda t: (bool(t.genres), t.artist.casefold()))
-    queue = queue[:limit]
+            todo.append(track)
+    todo.sort(key=lambda t: (bool(t.genres), t.artist.casefold()))
+    todo = todo[:limit]
 
-    results = {}  # path -> last result
-    for attempt in (1, 2):
-        retry = []
-        for number, track in enumerate(queue, 1):
-            if base.STOP.is_set():
-                break
-            genres, result = client.find(track)
-            while result == "offline" and wait_for_connection(status):
-                genres, result = client.find(track)
-            if result == "offline":
-                status("No connection. The rest will be tried next time.")
-                retry = []
-                break
-            if result == "stopped":
-                break
-            results[track.path] = result
-            if result == "failed":
-                retry.append(track)
+    jobs = [queue.Queue() for _ in client.sources]
+    replies = queue.Queue()
+    threads = [threading.Thread(target=work, args=(s, q, replies), daemon=True)
+               for s, q in zip(client.sources, jobs)]
+    for thread in threads:
+        thread.start()
+
+    results, total = {}, len(todo)
+
+    def finish(track, genres, result):
+        results[track.path] = result
+        if result != "failed":
+            track.genres = genres or track.genres
+            cache.db.execute(
+                "UPDATE tracks SET genres = ?, looked_up = ? WHERE path = ?",
+                (json.dumps(track.genres), 2 if result == "partial" else 1,
+                 str(track.path)))
+        cache.save()
+        if progress:
+            progress(len(results), total, track, ", ".join(genres) or result)
+
+    def route(track, start, tries, failed):
+        """Send to the next source. A job is (track, style genres, tries, failed)."""
+        index = client.next_source(track, start)
+        if index is not None:
+            jobs[index].put((track, None, tries, failed))
+        elif failed and tries == 0 and client.next_source(track, 0) is not None:
+            route(track, 0, 1, False)  # one more round, at the back of the queue
+        else:
+            finish(track, [], "failed" if failed else "not_found")
+
+    if progress and todo:
+        progress(0, total, None, "")
+    for track in todo:
+        route(track, 0, 0, False)
+
+    while len(results) < total and not base.STOP.is_set():
+        try:
+            source, job, genres, error = replies.get(timeout=0.5)
+        except queue.Empty:
+            continue
+        track, style, tries, failed = job
+        index = client.sources.index(source)
+        if error == "stopped":
+            continue
+        if style:
+            extra = [g for g in genres if g.lower() != "soundtrack"][:2]
+            finish(track, style + extra, "partial" if error else "found")
+        elif error == "offline":
+            if wait_for_connection(status):
+                jobs[index].put(job)
             else:
-                track.genres = genres or track.genres
+                status("No connection. The rest will be tried next time.")
+                base.STOP.set()
+        elif genres == ["Soundtrack"]:
+            jobs[client.sources.index(client.musicbrainz)].put(
+                (track, genres, tries, failed))
+        elif genres:
+            finish(track, genres, "found")
+        else:
+            if not error:
                 cache.db.execute(
-                    "UPDATE tracks SET genres = ?, looked_up = ? WHERE path = ?",
-                    (json.dumps(track.genres), 2 if result == "partial" else 1,
-                     str(track.path)))
-            cache.save()
-            if progress:
-                progress(number, len(queue), track, ", ".join(genres) or result)
-        if attempt == 2 or not retry or base.STOP.is_set():
-            break
-        status(f"Retrying {len(retry)} songs...")
-        if base.STOP.wait(min(client.pause_left(), 120)):
-            break
-        queue = retry
+                    "INSERT OR REPLACE INTO misses VALUES (?, ?, ?)",
+                    (str(track.path), source.name, time.time()))
+                cache.save()
+            route(track, index + 1, tries, failed or bool(error))
+
+    for waiting in jobs:  # drop unsent work, then let the threads end
+        while not waiting.empty():
+            waiting.get()
+        waiting.put(None)
+    for thread in threads:
+        thread.join(timeout=25)
 
     values = list(results.values())
     return {"found": values.count("found") + values.count("partial"),
@@ -154,6 +187,8 @@ def lookup_missing(tracks: list[Track], cache: Cache, client=None,
 
 
 def show(number, total, track, result):
+    if track is None:
+        return
     print(f"[{number}/{total}] {track.artist or '?'} - {track.title}: {result}")
 
 

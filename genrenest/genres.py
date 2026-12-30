@@ -52,7 +52,7 @@ class Tree:
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(json.dumps(data, indent=2), encoding="utf-8")
         self.names, self.parents = {}, {}
-        self.aliases = {genre_key(a): genre_key(n) for a, n in data["aliases"].items()}
+        self.aliases = {genre_key(a): genre_key(n) for a, n in {**DEFAULT_ALIASES, **data["aliases"]}.items()}
         for parent, children in data["tree"].items():
             self.names[genre_key(parent)] = parent
             for child in children:
