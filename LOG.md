@@ -79,3 +79,8 @@
 - Done: step 7 (confidence score and source in cache, tags checked with Deezer, artist and folder fallbacks).
 - Problems/fixes: none.
 - Next: step 8, Unknown / Needs review screen (v0.3.0).
+
+## 2026-12-30 - 0ae803b
+- Done: step 8 (review screen: move, drag, new playlist, undo, manual choices saved).
+- Problems/fixes: none.
+- Next: release v0.3.0, then step 9 (rebuild .exe, test in VLC, README).
