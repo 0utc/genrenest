@@ -39,3 +39,8 @@
 - Done: one-file GenreNest.exe built with PyInstaller (main.py entry point).
 - Problems/fixes: none.
 - Next: MVP check (incremental scan with new songs, playlists in VLC), then README.
+
+## 2026-12-30 - 2c990ea
+- Done: README; MVP features in place.
+- Problems/fixes: incremental scan with newly added songs not tested (skipped).
+- Next: manual genre correction, then custom genre grouping.
