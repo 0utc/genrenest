@@ -1,6 +1,7 @@
 """Shared request handling: rate limit, retries, pauses and error log."""
 import json
 import socket
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -11,14 +12,21 @@ from genrenest.report import STATS
 
 USER_AGENT = "GenreNest/0.1.0 ( https://github.com/0utc/genrenest )"
 RETRY_WAITS = (2, 8, 30)
+STOP = threading.Event()  # set by the Stop button
 
 
 class SourceError(Exception):
-    """kind is 'temporary', 'paused', 'bad' or 'offline'."""
+    """kind is 'temporary', 'paused', 'bad', 'offline' or 'stopped'."""
 
     def __init__(self, kind: str, detail: str = ""):
         super().__init__(f"{kind}: {detail}")
         self.kind = kind
+
+
+def wait(seconds: float) -> None:
+    """Sleep, but give up at once if the user presses Stop."""
+    if STOP.wait(seconds):
+        raise SourceError("stopped")
 
 
 def online() -> bool:
@@ -56,8 +64,8 @@ class Source:
         if time.monotonic() < self.paused_until:
             raise SourceError("paused")
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        for wait in (*RETRY_WAITS, None):  # None marks the last attempt
-            time.sleep(max(0.0, self.last_request + self.delay - time.monotonic()))
+        for pause in (*RETRY_WAITS, None):  # None marks the last attempt
+            wait(max(0.0, self.last_request + self.delay - time.monotonic()))
             self.last_request = time.monotonic()
             STATS[self.name, "requests"] += 1
             retry_after = 0
@@ -82,8 +90,8 @@ class Source:
                 raise SourceError("bad", detail)  # asking again will not help
             if code is None and not online():
                 raise SourceError("offline", detail)
-            if wait is not None:
-                time.sleep(max(wait, min(retry_after, 120)))
+            if pause is not None:
+                wait(max(pause, min(retry_after, 120)))
         self.failures += 1
         if self.failures >= 3:
             self.pause(60)

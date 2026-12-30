@@ -68,6 +68,11 @@ class Tree:
         self.names.setdefault(key, genre)
         return key
 
+    def known(self, label: str) -> str | None:
+        """The genre's name if the tree has this label, for folder names."""
+        key = genre_key(label)
+        return self.names.get(self.aliases.get(key, key))
+
     def path(self, key: str) -> list[str]:
         """The genre followed by its parents."""
         found = [key]

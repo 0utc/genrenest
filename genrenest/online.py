@@ -2,8 +2,10 @@
 import json
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
+from genrenest.genres import Tree
 from genrenest.library import Cache, default_db_path, scan
 from genrenest.matching import guesses
 from genrenest.scanner import Track
@@ -42,8 +44,8 @@ class Lookup:
             try:
                 genres = source.find(track)
             except base.SourceError as exc:
-                if exc.kind == "offline":
-                    return [], "offline"
+                if exc.kind in ("offline", "stopped"):
+                    return [], exc.kind
                 failed = True
                 continue
             if genres:
@@ -73,15 +75,25 @@ def state_of(track: Track, cache: Cache):
 
 
 def answered(tracks: list[Track], cache: Cache) -> list[Track]:
-    """Leave out songs still waiting for an answer, so they are not 'Unknown'."""
-    return [t for t in tracks if t.genres or state_of(t, cache) != 0]
+    """Songs ready for playlists. A folder such as 'Rock' is a first guess;
+    songs with no clue and no answer yet are left out, not called 'Unknown'."""
+    tree = Tree(default_db_path().parent / "genres.json")
+    ready = []
+    for track in tracks:
+        guess = None if track.genres else tree.known(track.path.parent.name)
+        if guess:
+            ready.append(replace(track, genres=[guess]))
+        elif track.genres or state_of(track, cache) != 0:
+            ready.append(track)
+    return ready
 
 
 def wait_for_connection(status) -> bool:
     started = time.monotonic()
     while time.monotonic() - started < OFFLINE_LIMIT:
         status("Waiting for connection...")
-        time.sleep(10)
+        if base.STOP.wait(10):
+            return False
         if base.online():
             return True
     return False
@@ -89,7 +101,7 @@ def wait_for_connection(status) -> bool:
 
 def lookup_missing(tracks: list[Track], cache: Cache, client=None,
                    limit=None, progress=None, status=None) -> dict:
-    """Look up songs without a genre. Failed ones get a second try at the end."""
+    """Check songs online, those without a genre first. Failed ones are retried."""
     client = client or Lookup(cache)
     status = status or print
     queue = []
@@ -97,18 +109,24 @@ def lookup_missing(tracks: list[Track], cache: Cache, client=None,
         state = state_of(track, cache)
         if state == 2 or (state is not None and not track.genres and client.due(track)):
             queue.append(track)
+    # no genre first; same artist together, so artist answers are reused
+    queue.sort(key=lambda t: (bool(t.genres), t.artist.casefold()))
     queue = queue[:limit]
 
     results = {}  # path -> last result
     for attempt in (1, 2):
         retry = []
         for number, track in enumerate(queue, 1):
+            if base.STOP.is_set():
+                break
             genres, result = client.find(track)
             while result == "offline" and wait_for_connection(status):
                 genres, result = client.find(track)
             if result == "offline":
                 status("No connection. The rest will be tried next time.")
                 retry = []
+                break
+            if result == "stopped":
                 break
             results[track.path] = result
             if result == "failed":
@@ -122,10 +140,11 @@ def lookup_missing(tracks: list[Track], cache: Cache, client=None,
             cache.save()
             if progress:
                 progress(number, len(queue), track, ", ".join(genres) or result)
-        if attempt == 2 or not retry:
+        if attempt == 2 or not retry or base.STOP.is_set():
             break
         status(f"Retrying {len(retry)} songs...")
-        time.sleep(min(client.pause_left(), 120))
+        if base.STOP.wait(min(client.pause_left(), 120)):
+            break
         queue = retry
 
     values = list(results.values())

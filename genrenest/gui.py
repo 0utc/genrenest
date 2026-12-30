@@ -9,6 +9,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from genrenest.library import Cache, default_db_path, scan
 from genrenest.online import answered, lookup_missing
+from genrenest.sources import base
 from genrenest.playlists import LEVELS, write_playlists
 from genrenest.report import STATS, backup, build_report
 
@@ -48,6 +49,9 @@ class App:
         ttk.Combobox(frame, textvariable=self.level, values=list(LEVELS),
                      state="readonly", width=16).grid(
                          row=2, column=1, sticky="w", padx=8)
+        self.stop_button = ttk.Button(frame, text="Stop", command=self.stop,
+                                      state="disabled")
+        self.stop_button.grid(row=2, column=1, sticky="e", padx=8)
         self.bar = ttk.Progressbar(frame)
         self.bar.grid(row=3, column=0, columnspan=3, sticky="ew")
         ttk.Label(frame, textvariable=self.status).grid(
@@ -66,6 +70,8 @@ class App:
             messagebox.showwarning("GenreNest", "Choose a music folder and a playlist folder.")
             return
         self.button.config(state="disabled")
+        self.stop_button.config(state="normal")
+        base.STOP.clear()
         self.show_summary("")
         self.status.set("Reading files...")
         self.bar.config(mode="indeterminate")
@@ -73,6 +79,11 @@ class App:
         threading.Thread(target=self.work, args=(Path(music), Path(output), self.level.get()),
                          daemon=True).start()
         self.root.after(100, self.poll)
+
+    def stop(self) -> None:
+        base.STOP.set()
+        self.stop_button.config(state="disabled")
+        self.status.set("Stopping...")
 
     def work(self, music: Path, output: Path, level: str) -> None:
         """Runs in the background. Never touches the window directly."""
@@ -89,11 +100,18 @@ class App:
             tracks, counts = scan(
                 music, cache,
                 progress=lambda n, t: self.messages.put(("reading", n)))
+            # phase 1: playlists from cache, tags and folder names, at once
+            write_playlists(answered(tracks, cache), output, level)
+
+            def checked(number, total, track, result):
+                if number % 10 == 0:  # keep playlists up to date while checking
+                    write_playlists(answered(tracks, cache), output, level)
+                self.messages.put(("lookup", (number, total, len(tracks))))
+
             self.messages.put(("searching", None))
             online = lookup_missing(
                 tracks, cache,
-                progress=lambda n, total, track, result: self.messages.put(
-                    ("lookup", (n, total, track.title))),
+                progress=checked,
                 status=lambda text: self.messages.put(("status", text)))
             playlists = write_playlists(answered(tracks, cache), output, level)
             report = build_report(
@@ -114,19 +132,22 @@ class App:
             elif kind == "status":
                 self.status.set(data)
             elif kind == "searching":
-                self.status.set("Searching online (a busy server can cause pauses)...")
+                self.status.set("Playlists ready. Checking the rest online...")
             elif kind == "lookup":
-                number, total, title = data
+                number, total, files = data
                 self.bar.stop()
                 self.bar.config(mode="determinate", maximum=total, value=number)
-                self.status.set(f"Looked up {number}/{total}: {title}")
+                left = total - number
+                self.status.set(f"{files - left:,} sorted, {left:,} still checking")
             else:
                 self.bar.stop()
                 self.bar.config(mode="determinate", maximum=1,
                                 value=1 if kind == "done" else 0)
                 self.button.config(state="normal")
+                self.stop_button.config(state="disabled")
                 if kind == "done":
-                    self.status.set("Finished.")
+                    self.status.set("Stopped. Click Scan to resume."
+                                    if base.STOP.is_set() else "Finished.")
                     self.show_summary(data)
                 else:
                     self.status.set("Scan failed.")
