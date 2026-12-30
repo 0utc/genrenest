@@ -31,16 +31,16 @@ class MusicBrainz:
         params["fmt"] = "json"
         url = API + endpoint + "?" + urllib.parse.urlencode(params)
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        for attempt in range(2):
+        for attempt in range(4):
             time.sleep(max(0.0, self.last_request + DELAY - time.monotonic()))
             self.last_request = time.monotonic()
             try:
                 with urllib.request.urlopen(request, timeout=20) as response:
                     return json.load(response)
             except urllib.error.HTTPError as exc:
-                if exc.code != 503 or attempt == 1:  # 503 = server busy
+                if exc.code != 503 or attempt == 3:  # 503 = server busy
                     raise
-                time.sleep(2)
+                time.sleep(2 ** (attempt + 1))
 
     def genres_of_artist(self, name: str) -> list[str]:
         key = normalise(name)
@@ -139,15 +139,19 @@ class Lookup:
         self.itunes = itunes or ITunes()
         self.musicbrainz = musicbrainz or MusicBrainz()
         self.failures = Counter()
+        self.blocked_until = {}
+        self.partial = False  # True when extra detail could not be fetched
 
     def ask(self, source, method, argument) -> list[str]:
         name = type(source).__name__
-        if self.failures[name] >= 3:  # keeps failing: skip it for this run
-            raise OSError(f"{name} is unavailable")
+        time.sleep(max(0.0, self.blocked_until.get(name, 0) - time.monotonic()))
         try:
             result = method(argument)
         except (OSError, ValueError):
             self.failures[name] += 1
+            if self.failures[name] >= 3:
+                self.blocked_until[name] = time.monotonic() + 60
+                self.failures[name] = 0
             raise
         self.failures[name] = 0
         return result
@@ -155,6 +159,7 @@ class Lookup:
     def find_genres(self, track: Track) -> list[str]:
         error = None
         genres = []
+        self.partial = False
         try:
             genres = self.ask(self.itunes, self.itunes.find_genres, track)
         except (OSError, ValueError) as exc:
@@ -168,6 +173,7 @@ class Lookup:
                 genres += [g for g in extra if g.lower() != "soundtrack"][:2]
         except (OSError, ValueError) as exc:
             error = exc
+            self.partial = bool(genres)
         if not genres and error:
             raise error  # not every source answered, so retry next time
         return genres
@@ -225,7 +231,7 @@ def lookup_missing(tracks: list[Track], cache: Cache, client=None,
         row = cache.db.execute(
             "SELECT looked_up FROM tracks WHERE path = ?", (str(track.path),)
         ).fetchone()
-        if not track.genres and row and not row[0]:
+        if row and (row[0] == 2 or (not row[0] and not track.genres)):
             pending.append(track)
     if limit is not None:
         pending = pending[:limit]
@@ -244,10 +250,11 @@ def lookup_missing(tracks: list[Track], cache: Cache, client=None,
                 break  # probably offline
             continue
         failures_in_a_row = 0
-        track.genres = genres
+        track.genres = genres or track.genres
+        state = 2 if getattr(client, "partial", False) else 1  # 2 = retry later
         cache.db.execute(
-            "UPDATE tracks SET genres = ?, looked_up = 1 WHERE path = ?",
-            (json.dumps(genres), str(track.path)),
+            "UPDATE tracks SET genres = ?, looked_up = ? WHERE path = ?",
+            (json.dumps(track.genres), state, str(track.path)),
         )
         cache.save()
         counts["found" if genres else "not_found"] += 1
