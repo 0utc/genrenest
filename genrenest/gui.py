@@ -9,7 +9,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from genrenest.library import Cache, default_db_path, scan
 from genrenest.online import lookup_missing
-from genrenest.playlists import write_playlists
+from genrenest.playlists import LEVELS, write_playlists
 from genrenest.report import STATS, backup, build_report
 
 
@@ -26,6 +26,7 @@ class App:
         self.output = tk.StringVar(
             value=saved.get("output", str(default_db_path().parent / "playlists")))
         self.status = tk.StringVar(value="Ready.")
+        self.level = tk.StringVar(value=saved.get("level", "Balanced"))
 
         root.title("GenreNest")
         root.minsize(560, 380)
@@ -42,7 +43,11 @@ class App:
                        command=lambda v=variable: self.browse(v)).grid(row=row, column=2)
 
         self.button = ttk.Button(frame, text="Scan", command=self.start)
-        self.button.grid(row=2, column=0, columnspan=3, pady=8)
+        self.button.grid(row=2, column=2, pady=8)
+        ttk.Label(frame, text="Playlists").grid(row=2, column=0, sticky="w")
+        ttk.Combobox(frame, textvariable=self.level, values=list(LEVELS),
+                     state="readonly", width=16).grid(
+                         row=2, column=1, sticky="w", padx=8)
         self.bar = ttk.Progressbar(frame)
         self.bar.grid(row=3, column=0, columnspan=3, sticky="ew")
         ttk.Label(frame, textvariable=self.status).grid(
@@ -65,17 +70,17 @@ class App:
         self.status.set("Reading files...")
         self.bar.config(mode="indeterminate")
         self.bar.start()
-        threading.Thread(target=self.work, args=(Path(music), Path(output)),
+        threading.Thread(target=self.work, args=(Path(music), Path(output), self.level.get()),
                          daemon=True).start()
         self.root.after(100, self.poll)
 
-    def work(self, music: Path, output: Path) -> None:
+    def work(self, music: Path, output: Path, level: str) -> None:
         """Runs in the background. Never touches the window directly."""
         cache = None
         try:
             self.settings_file.parent.mkdir(parents=True, exist_ok=True)
             self.settings_file.write_text(
-                json.dumps({"music": str(music), "output": str(output)}),
+                json.dumps({"music": str(music), "output": str(output), "level": level}),
                 encoding="utf-8")
             started = time.monotonic()
             STATS.clear()
@@ -89,7 +94,7 @@ class App:
                 tracks, cache,
                 progress=lambda n, total, track, result: self.messages.put(
                     ("lookup", (n, total, track.title))))
-            playlists = write_playlists(tracks, output)
+            playlists = write_playlists(tracks, output, level)
             report = build_report(
                 tracks, cache, playlists, counts, online,
                 time.monotonic() - started, default_db_path().parent / "reports")

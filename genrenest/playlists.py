@@ -5,46 +5,49 @@ import re
 import sys
 from pathlib import Path
 
+from genrenest.genres import Tree
 from genrenest.library import Cache, default_db_path, scan
 from genrenest.online import lookup_missing, show
 from genrenest.scanner import Track
 
 MANIFEST = ".genrenest.json"  # remembers which playlists this app created
-ALIASES = {  # different names for the same genre
-    "hiphoprap": "Hip Hop",
-    "originalscore": "Soundtrack",
-    "rbsoul": "R&B",
-    "rhythmandblues": "R&B",
-    "edm": "EDM",
-}
+# songs a genre needs before it gets its own playlist
+LEVELS = {"Fewer": 40, "Balanced": 15, "More detailed": 5}
 
 
-def genre_key(genre: str) -> str:
-    """'Hip-Hop' and 'hip hop' give the same key."""
-    return "".join(c for c in genre.casefold() if c.isalnum())
-
-
-def display_name(genre: str) -> str:
-    if genre_key(genre) in ALIASES:
-        return ALIASES[genre_key(genre)]
-    if genre.islower():
-        return re.sub(r"(^|[\s\-&/])(\w)", lambda m: m[1] + m[2].upper(), genre)
-    return genre
-
-
-def group_by_genre(tracks: list[Track]) -> dict[str, list[Track]]:
-    groups: dict[str, tuple[str, dict]] = {}
-    for track in tracks:
+def group_by_genre(tracks, tree, minimum, keep=()) -> dict[str, list[Track]]:
+    """Map genre key -> songs. Small genres roll up into their parent."""
+    pools: dict[str, set] = {}
+    for number, track in enumerate(tracks):
         for genre in track.genres or ["Unknown"]:
-            name = display_name(genre)
-            key = genre_key(name) or name
-            _, members = groups.setdefault(key, (name, {}))
-            members[track.path] = track  # no duplicates
-    return {
-        name: sorted(members.values(),
-                     key=lambda t: (t.artist.casefold(), t.title.casefold()))
-        for name, members in groups.values()
-    }
+            path = tree.path(tree.key(genre))
+            pools.setdefault(path[0], set()).add(number)
+            for parent in path[1:]:
+                pools.setdefault(parent, set())
+
+    final = {}  # genre -> the playlist it ends up in
+    for key in sorted(pools, key=lambda k: -len(tree.path(k))):  # deepest first
+        parent = tree.parents.get(key)
+        if parent is None or key in keep or len(pools[key]) >= minimum:
+            final[key] = key
+        else:
+            pools[parent] |= pools[key]
+
+    groups: dict[str, list[Track]] = {}
+    for track in tracks:
+        chosen = []
+        for genre in track.genres or ["Unknown"]:
+            key = next(k for k in tree.path(tree.key(genre)) if k in final)
+            if key not in chosen:
+                chosen.append(key)
+        # a parent adds nothing next to its own child
+        chosen = [k for k in chosen
+                  if not any(k in tree.path(o)[1:] for o in chosen)]
+        for key in chosen[:2]:  # at most two playlists per song
+            groups.setdefault(key, []).append(track)
+    for members in groups.values():
+        members.sort(key=lambda t: (t.artist.casefold(), t.title.casefold()))
+    return groups
 
 
 def safe_filename(name: str) -> str:
@@ -63,18 +66,27 @@ def entry_path(audio: Path, folder: Path) -> str:
     return str(audio) if relative.startswith("#") else relative
 
 
-def write_playlists(tracks: list[Track], folder: Path) -> dict[str, int]:
+def write_playlists(tracks: list[Track], folder: Path,
+                    level: str = "Balanced") -> dict[str, int]:
     """Rebuild this app's playlists. Other files in the folder are left alone."""
     folder = folder.resolve()
     folder.mkdir(parents=True, exist_ok=True)
     manifest = folder / MANIFEST
     try:
-        owned = set(json.loads(manifest.read_text(encoding="utf-8")))
+        saved = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        owned = set()
+        saved = {}
+    if isinstance(saved, list):  # format used by v0.1.0
+        saved = {"files": saved}
+    owned = set(saved.get("files", []))
+    # created playlists stay, unless the level setting changed
+    keep = set(saved.get("genres", [])) if saved.get("level") == level else set()
 
+    tree = Tree(default_db_path().parent / "genres.json")
+    groups = group_by_genre(tracks, tree, LEVELS.get(level, 15), keep)
     written, summary = set(), {}
-    for genre, members in sorted(group_by_genre(tracks).items()):
+    for key, members in sorted(groups.items(), key=lambda g: tree.names[g[0]]):
+        genre = tree.names[key]
         filename = safe_filename(genre) + ".m3u8"
         if (folder / filename).exists() and filename not in owned:
             filename = safe_filename(genre) + " (GenreNest).m3u8"
@@ -90,7 +102,9 @@ def write_playlists(tracks: list[Track], folder: Path) -> dict[str, int]:
     for old in owned - written:  # genres that no longer have any song
         if old.endswith(".m3u8") and Path(old).name == old:
             (folder / old).unlink(missing_ok=True)
-    manifest.write_text(json.dumps(sorted(written)), encoding="utf-8")
+    manifest.write_text(json.dumps({
+        "files": sorted(written), "level": level, "genres": sorted(groups),
+    }), encoding="utf-8")
     return summary
 
 

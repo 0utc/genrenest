@@ -1,0 +1,76 @@
+"""Editable genre tree: detailed genres roll up into broader ones."""
+import json
+import re
+from pathlib import Path
+
+# parent: its children
+DEFAULT_TREE = {
+    "World": ["Moroccan", "Arabic", "African", "Latin", "Reggae"],
+    "Moroccan": ["Gnawa", "Chaabi", "Andalusian", "Amazigh"],
+    "Arabic": ["Rai", "Khaleeji"],
+    "African": ["Afrobeats", "Amapiano"],
+    "Latin": ["Reggaeton", "Salsa", "Bachata"],
+    "Hip Hop": ["Trap", "Drill", "Rap"],
+    "Electronic": ["House", "Techno", "Trance", "Dubstep", "Drum and Bass",
+                   "Ambient", "EDM", "Dance", "Synthwave", "Electro"],
+    "House": ["Deep House", "Tech House", "Progressive House"],
+    "Rock": ["Alternative", "Indie Rock", "Hard Rock", "Punk", "Metal", "J-Rock",
+             "Progressive Rock", "Pop Rock"],
+    "Metal": ["Heavy Metal", "Death Metal", "Black Metal", "Metalcore"],
+    "Pop": ["J-Pop", "K-Pop", "Indie Pop", "Synth-Pop", "Dance Pop", "French Pop"],
+    "Classical": ["Orchestral", "Cinematic Classical", "Baroque", "Opera"],
+    "Soundtrack": ["Anime", "Video Game Music"],
+    "Instrumental": ["New Age", "Piano"],
+    "Jazz": ["Swing", "Bebop", "Smooth Jazz"],
+    "R&B": ["Soul", "Funk"],
+    "Country": ["Bluegrass"],
+    "Folk": ["Singer/Songwriter"],
+    "Experimental": ["Avant-Garde"],
+}
+DEFAULT_ALIASES = {  # other spelling: name used here
+    "Hip-Hop/Rap": "Hip Hop", "Original Score": "Soundtrack", "Score": "Soundtrack",
+    "R&B/Soul": "R&B", "Rhythm and Blues": "R&B", "Alternative Rock": "Alternative",
+    "Songwriter": "Singer/Songwriter", "Game Music": "Video Game Music",
+    "Worldwide": "World", "Musique arabe": "Arabic", "Musique marocaine": "Moroccan",
+}
+
+
+def genre_key(genre: str) -> str:
+    """'Hip-Hop' and 'hip hop' give the same key."""
+    return "".join(c for c in genre.casefold() if c.isalnum()) or genre
+
+
+class Tree:
+    def __init__(self, file: Path | None = None):
+        data = {"tree": DEFAULT_TREE, "aliases": DEFAULT_ALIASES}
+        if file and file.exists():
+            try:
+                data = json.loads(file.read_text(encoding="utf-8-sig"))
+            except ValueError as exc:
+                raise ValueError(f"Mistake in {file}: {exc}") from exc
+        elif file:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        self.names, self.parents = {}, {}
+        self.aliases = {genre_key(a): genre_key(n) for a, n in data["aliases"].items()}
+        for parent, children in data["tree"].items():
+            self.names[genre_key(parent)] = parent
+            for child in children:
+                self.names[genre_key(child)] = child
+                self.parents[genre_key(child)] = genre_key(parent)
+
+    def key(self, genre: str) -> str:
+        """Key for a label, remembering a display name for new ones."""
+        key = genre_key(genre)
+        key = self.aliases.get(key, key)
+        if genre.islower():
+            genre = re.sub(r"(^|[ &/-])(\\w)", lambda m: m[1] + m[2].upper(), genre)
+        self.names.setdefault(key, genre)
+        return key
+
+    def path(self, key: str) -> list[str]:
+        """The genre followed by its parents."""
+        found = [key]
+        while self.parents.get(found[-1]) not in (None, *found):
+            found.append(self.parents[found[-1]])
+        return found
