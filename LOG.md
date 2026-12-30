@@ -14,3 +14,8 @@
 - Done: SQLite cache in data/cache.db, unchanged files are skipped (genrenest/library.py).
 - Problems/fixes: none.
 - Next: online genre lookup with MusicBrainz.
+
+## 2026-12-30 - dc7b34a
+- Done: genre lookup (iTunes first, MusicBrainz for gaps and detail), YouTube category tags ignored.
+- Problems/fixes: MusicBrainz 503 errors, added iTunes. Some genres are broad or wrong.
+- Next: generate .m3u8 playlists; later, manual genre correction.
