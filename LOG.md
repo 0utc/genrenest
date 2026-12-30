@@ -64,3 +64,8 @@
 - Done: step 4 (source modules, retries, pauses, offline handling, error log).
 - Problems/fixes: MusicBrainz errors are now recorded by type.
 - Next: step 5, two-phase scan.
+
+## 2026-12-30 - 8b29252
+- Done: step 5 (playlists first, background checking, Stop and resume).
+- Problems/fixes: slow start, one MusicBrainz retry held up all songs.
+- Next: step 6, Deezer and parallel queues.
