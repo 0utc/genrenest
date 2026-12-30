@@ -7,6 +7,9 @@ from pathlib import Path
 STATS = Counter()  # (source, "requests" or "errors") -> number
 
 
+REVIEW_BELOW = 0.5  # same limit as in confidence.py
+
+
 def backup(db_path: Path, keep: int = 5) -> None:
     """Copy the cache before a scan changes it. Keeps the newest copies."""
     if not db_path.exists():
@@ -37,11 +40,15 @@ def source_lines() -> list[str]:
 
 def build_report(tracks, cache, playlists, counts, online, seconds, folder: Path) -> str:
     """Return the report text and save a copy in folder."""
-    pending = 0
+    pending = review = confirmed = 0
     for track in tracks:
         row = cache.db.execute(
-            "SELECT looked_up FROM tracks WHERE path = ?", (str(track.path),)
+            "SELECT looked_up, confidence, source FROM tracks WHERE path = ?",
+            (str(track.path),)
         ).fetchone()
+        if row and row[1] is not None:
+            review += 0 < row[1] < REVIEW_BELOW
+            confirmed += (row[2] or "").startswith("tag+")
         # 2 = partly answered, 0 without a genre = not answered yet
         if row and (row[0] == 2 or (not row[0] and not track.genres)):
             pending += 1
@@ -51,6 +58,7 @@ def build_report(tracks, cache, playlists, counts, online, seconds, folder: Path
         f"Online: {online['found']} found, {online['not_found']} not found, "
         f"{online['failed']} failed",
         f"Unknown: {playlists.get('Unknown', 0)}   Pending: {pending}",
+        f"Needs review: {review}   Tags confirmed online: {confirmed}",
         f"Time: {seconds:.1f} s",
         "",
         "Requests per source",

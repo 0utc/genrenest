@@ -29,6 +29,11 @@ class Cache:
                 looked_up INTEGER DEFAULT 0
             )"""
         )
+        # columns added after v0.2.0; older caches get them here
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(tracks)")}
+        for name, kind in (("source", "TEXT"), ("confidence", "REAL")):
+            if name not in columns:
+                self.db.execute(f"ALTER TABLE tracks ADD COLUMN {name} {kind}")
         # when a source last answered "no match" for a song
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS misses "

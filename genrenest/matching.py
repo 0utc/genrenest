@@ -7,8 +7,11 @@ from genrenest.scanner import Track
 
 
 def clean(title: str) -> str:
-    """Drop extras such as '(Instrumental)' or '[Track 05]' before searching."""
-    return " ".join(re.sub(r"[\(\[].*?[\)\]]", " ", title).split())
+    """Drop extras such as '(Instrumental)' or 'feat. X' before searching."""
+    title = re.sub(r"[\(\[].*?[\)\]]", " ", title)
+    title = re.sub(r"\b(feat|ft)\.\s.*|\bofficial\s+(music\s+)?(video|audio)\b",
+                   " ", title, flags=re.IGNORECASE)
+    return " ".join(title.split()).strip(" -|")
 
 
 def guesses(artist: str, title: str) -> list[tuple[str, str]]:

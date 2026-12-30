@@ -4,9 +4,11 @@ import queue
 import sys
 import threading
 import time
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 
+from genrenest.confidence import combine
 from genrenest.genres import Tree
 from genrenest.library import Cache, default_db_path, scan
 from genrenest.scanner import Track
@@ -66,12 +68,21 @@ def state_of(track: Track, cache: Cache):
 
 
 def answered(tracks: list[Track], cache: Cache) -> list[Track]:
-    """Songs ready for playlists. A folder such as 'Rock' is a first guess;
-    songs with no clue and no answer yet are left out, not called 'Unknown'."""
+    """Songs ready for playlists. Without a genre, guess from the artist's other
+    songs, then the folder name. Still unanswered songs are left out."""
     tree = Tree(default_db_path().parent / "genres.json")
+    votes: dict[str, Counter] = {}
+    for track in tracks:
+        if track.artist and track.genres:
+            votes.setdefault(track.artist.casefold(), Counter())[track.genres[0]] += 1
     ready = []
     for track in tracks:
-        guess = None if track.genres else tree.known(track.path.parent.name)
+        guess = None
+        if not track.genres:
+            usual = votes.get(track.artist.casefold())
+            if usual and usual.most_common(1)[0][1] >= 2:  # two songs or more
+                guess = usual.most_common(1)[0][0]
+            guess = guess or tree.known(track.path.parent.name)
         if guess:
             ready.append(replace(track, genres=[guess]))
         elif track.genres or state_of(track, cache) != 0:
@@ -95,10 +106,16 @@ def lookup_missing(tracks: list[Track], cache: Cache, client=None,
     """Check songs online with all sources working side by side."""
     client = client or Lookup(cache)
     status = status or print
-    todo = []
+    tree = Tree(default_db_path().parent / "genres.json")
+    first = client.sources[0]
+    todo, tagged = [], set()  # tagged: songs whose own genre tag gets checked
     for track in tracks:
         state = state_of(track, cache)
-        if state == 2 or (state is not None and not track.genres and client.due(track)):
+        if state == 0 and track.genres:
+            if not client.missed(track, first.name):
+                todo.append(track)
+                tagged.add(track.path)
+        elif state == 2 or (state is not None and not track.genres and client.due(track)):
             todo.append(track)
     todo.sort(key=lambda t: (bool(t.genres), t.artist.casefold()))
     todo = todo[:limit]
@@ -112,14 +129,15 @@ def lookup_missing(tracks: list[Track], cache: Cache, client=None,
 
     results, total = {}, len(todo)
 
-    def finish(track, genres, result):
+    def finish(track, genres, result, source=""):
         results[track.path] = result
         if result != "failed":
-            track.genres = genres or track.genres
+            tag = track.genres if track.path in tagged else []
+            track.genres, origin, score = combine(tag, genres, source, tree)
             cache.db.execute(
-                "UPDATE tracks SET genres = ?, looked_up = ? WHERE path = ?",
-                (json.dumps(track.genres), 2 if result == "partial" else 1,
-                 str(track.path)))
+                "UPDATE tracks SET genres = ?, looked_up = 1, source = ?, "
+                "confidence = ? WHERE path = ?",
+                (json.dumps(track.genres), origin, score, str(track.path)))
         cache.save()
         if progress:
             progress(len(results), total, track, ", ".join(genres) or result)
@@ -166,13 +184,16 @@ def lookup_missing(tracks: list[Track], cache: Cache, client=None,
                 status("No connection. The rest will be tried next time.")
                 base.STOP.set()
         elif genres:
-            finish(track, genres, "found")
+            finish(track, genres, "found", source.name)
         else:
             if not error:
                 cache.db.execute(
                     "INSERT OR REPLACE INTO misses VALUES (?, ?, ?)",
                     (str(track.path), source.name, time.time()))
                 cache.save()
+            if track.path in tagged:  # one check is enough, the tag stays
+                finish(track, [], "failed" if error else "not_found")
+                continue
             if source is fast[-1]:
                 waiting_for.discard(track.path)
             # MusicBrainz being busy does not make a song 'pending'
